@@ -3,12 +3,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import {
-  ArrowRight, Ban, Calendar, Check, Clock, ExternalLink, IndianRupee,
+  ArrowRight, Ban, Calendar, Check, Clock, ExternalLink, Eye, EyeOff, IndianRupee,
   LayoutGrid, Lock, MapPin, Scale, ShieldAlert, ShieldCheck, Sparkles, X
 } from "lucide-react";
 import {
   AIAnalysis, Booking, Provider, QuoteResult, UserProfile,
-  askKriploAI, checkQuote, createBooking, fetchBookings,
+  askKriploAI, cancelBooking, checkQuote, createBooking, fetchBookings,
   fetchProviders, getStoredUser, loginUser, registerUser, submitReview
 } from "@/lib/api";
 
@@ -92,7 +92,7 @@ function sortProviders(list: Provider[], sortBy: string): Provider[] {
 
 export default function CustomerHomePage() {
   const [city, setCity] = useState<"Pune" | "Mumbai">("Pune");
-  const [showCityModal, setShowCityModal] = useState(true);
+  const [showCityModal, setShowCityModal] = useState(false);
   const [user, setUser] = useState<UserProfile | null>(null);
 
   // Quick inline Auth Modal (when booking or viewing bookings while logged out)
@@ -137,6 +137,8 @@ export default function CustomerHomePage() {
   const [bookProv, setBookProv] = useState<Provider | null>(null);
   const [custName, setCustName] = useState("");
   const [custPhone, setCustPhone] = useState("");
+  const [custNote, setCustNote] = useState("");
+  const [showInlinePass, setShowInlinePass] = useState(false);
   const [bookingModel, setBookingModel] = useState("On-Demand");
   const [scheduledDate, setScheduledDate] = useState("");
   const [scheduledSlot, setScheduledSlot] = useState("");
@@ -179,9 +181,12 @@ export default function CustomerHomePage() {
   // Sync user session & remembered city (auto-skips city popup on return visits)
   useEffect(() => {
     const savedCity = typeof window !== "undefined" ? localStorage.getItem("kriplo_city") : null;
+    const cachedUser = getStoredUser();
     if (savedCity === "Pune" || savedCity === "Mumbai") {
       setCity(savedCity);
       setShowCityModal(false);
+    } else if (!cachedUser) {
+      setShowCityModal(true);
     }
     const sync = () => {
       const u = getStoredUser();
@@ -218,6 +223,7 @@ export default function CustomerHomePage() {
     setBookingModel(models[0]);
     setCustName(activeUser.full_name || "");
     setCustPhone(activeUser.phone || "");
+    setCustNote(submittedQuery || query || p.role);
     const def = pickDefaultSchedule();
     setScheduledDate(def.d);
     setScheduledSlot(def.slot);
@@ -408,7 +414,7 @@ export default function CustomerHomePage() {
         customer_name: custName.trim(),
         customer_phone: custPhone,
         provider_id: bookProv.id,
-        service_note: submittedQuery || query || bookProv.role,
+        service_note: custNote.trim() || submittedQuery || query || bookProv.role,
         booking_model: bookingModel,
         scheduled_date: needsSchedule ? scheduledDate : "",
         scheduled_slot: needsSchedule ? scheduledSlot : "",
@@ -1085,7 +1091,12 @@ export default function CustomerHomePage() {
                 <div className={`text-[11px] text-right ${authPhone.length === 10 ? "text-emerald-600 font-semibold" : "text-slate-400"}`}>{authPhone.length}/10 digits</div>
               </div>
 
-              <input required type="password" minLength={4} value={authPass} onChange={(e) => setAuthPass(e.target.value)} placeholder="Password (min 4 chars)" className="w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              <div className="relative">
+                <input required type={showInlinePass ? "text" : "password"} minLength={4} value={authPass} onChange={(e) => setAuthPass(e.target.value)} placeholder="Password (min 4 chars)" className="w-full rounded-xl border border-slate-200 px-3 pr-10 py-2 text-sm" />
+                <button type="button" onClick={() => setShowInlinePass(!showInlinePass)} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-navy">
+                  {showInlinePass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
 
               <button type="submit" disabled={authBusy} className="w-full bg-navy text-white py-2.5 rounded-xl text-xs font-semibold">
                 {authBusy ? "Please wait..." : authMode === "login" ? "Login & Continue" : "Create Account & Continue"}
@@ -1156,7 +1167,24 @@ export default function CustomerHomePage() {
                           </div>
                         )}
                       </div>
-                      <span className="px-2.5 py-0.5 rounded-full bg-tealbrand-pill text-tealbrand-ink font-semibold uppercase shrink-0">{b.status}</span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {b.status === "pending" && (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              if (!window.confirm("Cancel this pending booking?")) return;
+                              await cancelBooking(b.id);
+                              const d = await fetchBookings();
+                              setBookings(d.bookings || []);
+                              notify("Booking cancelled.");
+                            }}
+                            className="px-2 py-0.5 rounded-md border border-red-200 text-red-600 hover:bg-red-50 font-semibold text-[11px]"
+                          >
+                            Cancel
+                          </button>
+                        )}
+                        <span className="px-2.5 py-0.5 rounded-full bg-tealbrand-pill text-tealbrand-ink font-semibold uppercase">{b.status}</span>
+                      </div>
                     </div>
                   ))
                 )}
@@ -1265,6 +1293,11 @@ export default function CustomerHomePage() {
                   </div>
                 </div>
               )}
+
+              <div>
+                <label className="text-[11px] font-semibold text-slate-500">Service Note / Flat Address (optional)</label>
+                <input value={custNote} onChange={(e) => setCustNote(e.target.value)} placeholder="e.g. Flat 402, B-Wing, tap leaking" className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm" />
+              </div>
 
               <div className="flex justify-end gap-2 pt-1">
                 <button type="button" onClick={() => setBookProv(null)} className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold">Cancel</button>

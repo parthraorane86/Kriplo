@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Calendar, Check, Clock, LogOut, MapPin, Phone, ShieldCheck, User } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Calendar, Check, Clock, Eye, EyeOff, LogOut, MapPin, Phone, ShieldCheck, User } from "lucide-react";
 import {
   Booking,
   UserProfile,
+  cancelBooking,
   clearSession,
   fetchBookings,
   fetchProfile,
@@ -15,6 +17,8 @@ import {
 } from "@/lib/api";
 
 export default function ProfilePage() {
+  const router = useRouter();
+  const [showPass, setShowPass] = useState(false);
   const [user, setUser] = useState<UserProfile | null>(null);
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [mode, setMode] = useState<"login" | "register">("login");
@@ -85,8 +89,7 @@ export default function ProfilePage() {
       setAuthFullName("");
       setAuthPhone("");
       setPassword("");
-      const bRes = await fetchBookings();
-      setBookings(bRes.bookings || []);
+      router.push("/");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Authentication failed");
     } finally {
@@ -106,7 +109,8 @@ export default function ProfilePage() {
     try {
       const res = await updateProfile({ full_name: fullName, phone, city, area });
       hydrateUser(res.user);
-      setSavedMsg("Profile saved! Your name and mobile number will auto-fill on every booking.");
+      setSavedMsg("Profile saved! Redirecting to home...");
+      setTimeout(() => router.push("/"), 700);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save profile");
     } finally {
@@ -196,15 +200,20 @@ export default function ProfilePage() {
 
             <div>
               <label className="text-[11px] font-semibold text-slate-500">Password</label>
-              <input
-                required
-                type="password"
-                minLength={4}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="At least 4 characters"
-                className="mt-1 w-full rounded-xl border border-slate-200 px-3 py-2 text-sm text-navy focus:outline-none focus:border-tealbrand"
-              />
+              <div className="relative mt-1">
+                <input
+                  required
+                  type={showPass ? "text" : "password"}
+                  minLength={4}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="At least 4 characters"
+                  className="w-full rounded-xl border border-slate-200 px-3 pr-10 py-2 text-sm text-navy focus:outline-none focus:border-tealbrand"
+                />
+                <button type="button" onClick={() => setShowPass(!showPass)} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-navy">
+                  {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
             </div>
 
             {mode === "register" && (
@@ -358,9 +367,25 @@ export default function ProfilePage() {
                       </div>
                     )}
                   </div>
-                  <span className="px-3 py-1 rounded-full bg-tealbrand-pill text-tealbrand-ink font-semibold uppercase text-[11px]">
-                    {b.status}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    {b.status === "pending" && (
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          if (!window.confirm("Cancel this pending booking?")) return;
+                          await cancelBooking(b.id);
+                          const d = await fetchBookings();
+                          setBookings(d.bookings || []);
+                        }}
+                        className="px-2.5 py-1 rounded-lg border border-red-200 text-red-600 hover:bg-red-50 font-semibold text-[11px]"
+                      >
+                        Cancel
+                      </button>
+                    )}
+                    <span className="px-3 py-1 rounded-full bg-tealbrand-pill text-tealbrand-ink font-semibold uppercase text-[11px]">
+                      {b.status}
+                    </span>
+                  </div>
                 </div>
               ))}
             </div>

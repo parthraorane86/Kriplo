@@ -36,7 +36,7 @@ MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB hard limit per document
 ALLOWED_UPLOAD_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".pdf"}
 ALLOWED_UPLOAD_MIMES = {"image/jpeg", "image/png", "image/webp", "application/pdf"}
 
-app = FastAPI(title="Kriplo API", version="0.8.1")
+app = FastAPI(title="Kriplo API", version="0.9.0")
 
 origins = [o.strip() for o in os.getenv("ALLOWED_ORIGINS", "").split(",") if o.strip()]
 app.add_middleware(
@@ -293,7 +293,7 @@ def _tag_verdict(p: dict, bmin: int, bmax: int) -> dict:
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok", "gemini_ready": bool(get_gemini_api_key()), "version": "0.8.1"}
+    return {"status": "ok", "gemini_ready": bool(get_gemini_api_key()), "version": "0.9.0"}
 
 
 # -------------------- CUSTOMER AUTH & PROFILE (PHONE PRIMARY ID) --------------------
@@ -389,11 +389,10 @@ def update_profile(payload: ProfileUpdate, current_user: dict = Depends(require_
 @app.post("/api/auth/provider/register")
 def register_provider_account(payload: ProviderAuthRegister, request: Request):
     _check_rate_limit(request, "auth", max_hits=12, window_sec=60)
+    if payload.price_min <= 0 or payload.price_max < payload.price_min:
+        raise HTTPException(status_code=400, detail="Maximum price must be greater than or equal to minimum price.")
     tier_labels = {1: "Tier 1 (ID + Address)", 2: "Tier 2 (ID + Skill Proof)", 3: "Tier 3 (Police + Care Cert)"}
-    docs = [
-        {"title": "Government ID (Aadhaar Masked)", "doc_type": "ID Proof", "id_no": "UPLOADED-PENDING", "file_url": ""},
-        {"title": f"Skill Proof ({payload.role})", "doc_type": f"Tier {payload.tier} Proof", "id_no": "UPLOADED-PENDING", "file_url": ""},
-    ]
+    docs = []
     conn = get_conn()
     cur = conn.cursor()
     if cur.execute("SELECT id FROM provider_accounts WHERE phone=?", (payload.phone,)).fetchone():
@@ -500,6 +499,27 @@ def provider_toggle_own_online(payload: OnlineToggle, acct: dict = Depends(requi
     conn = get_conn()
     cur = conn.cursor()
     cur.execute("UPDATE providers SET online=? WHERE id=?", (1 if payload.online else 0, acct["provider_id"]))
+    conn.commit()
+    row = _hydrate(dict(cur.execute("SELECT * FROM providers WHERE id=?", (acct["provider_id"],)).fetchone()))
+    conn.close()
+    return {"provider": row}
+
+
+class TierUpgradeRequest(BaseModel):
+    target_tier: int
+
+
+@app.patch("/api/provider/upgrade-tier")
+def provider_upgrade_tier(payload: TierUpgradeRequest, acct: dict = Depends(require_provider)):
+    if payload.target_tier not in {1, 2, 3}:
+        raise HTTPException(status_code=400, detail="Target tier must be 1, 2, or 3.")
+    tier_labels = {1: "Tier 1 (ID + Address)", 2: "Tier 2 (ID + Skill Proof)", 3: "Tier 3 (Police + Care Cert)"}
+    conn = get_conn()
+    cur = conn.cursor()
+    cur.execute(
+        "UPDATE providers SET tier=?, tier_label=?, verified_status='pending' WHERE id=?",
+        (payload.target_tier, tier_labels[payload.target_tier], acct["provider_id"]),
+    )
     conn.commit()
     row = _hydrate(dict(cur.execute("SELECT * FROM providers WHERE id=?", (acct["provider_id"],)).fetchone()))
     conn.close()
@@ -830,6 +850,27 @@ def create_booking(
     return {"booking": row}
 
 
+@app.patch("/api/bookings/{booking_id}/cancel")
+def cancel_customer_booking(booking_id: int, current_user: dict = Depends(require_customer)):
+    conn = get_conn()
+    cur = conn.cursor()
+    existing = cur.execute("SELECT * FROM bookings WHERE id=?", (booking_id,)).fetchone()
+    if not existing:
+        conn.close()
+        raise HTTPException(status_code=404, detail="Booking not found")
+    if existing["user_id"] != current_user["id"]:
+        conn.close()
+        raise HTTPException(status_code=403, detail="You can only cancel your own bookings.")
+    if existing["status"] != "pending":
+        conn.close()
+        raise HTTPException(status_code=400, detail="Only pending bookings can be cancelled.")
+    cur.execute("UPDATE bookings SET status='cancelled' WHERE id=?", (booking_id,))
+    conn.commit()
+    row = dict(cur.execute("SELECT * FROM bookings WHERE id=?", (booking_id,)).fetchone())
+    conn.close()
+    return {"booking": row}
+
+
 @app.patch("/api/bookings/{booking_id}")
 def update_booking(booking_id: int, payload: BookingStatusUpdate):
     if payload.status not in {"accepted", "declined", "completed"}:
@@ -881,7 +922,7 @@ def create_review(payload: ReviewCreate):
 
 @app.patch("/api/admin/providers/{provider_id}/verify")
 def verify_provider(provider_id: int, payload: VerifyUpdate):
-    if payload.verified_status not in {"approved", "rejected"}:
+    if payload.verified_status not in {"approved", "rejected", "pending"}:
         raise HTTPException(status_code=400, detail="Invalid status")
     conn = get_conn()
     cur = conn.cursor()

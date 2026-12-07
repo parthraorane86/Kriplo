@@ -355,6 +355,15 @@ export async function fetchBookings(opts?: { scope?: "all" }) {
   return res.json() as Promise<{ bookings: Booking[]; requires_auth?: boolean }>;
 }
 
+export async function cancelBooking(id: number) {
+  const res = await fetch(`${API_URL}/api/bookings/${id}/cancel`, {
+    method: "PATCH",
+    headers: authHeaders(),
+  });
+  if (!res.ok) throw new Error(await parseError(res, "Could not cancel booking"));
+  return res.json() as Promise<{ booking: Booking }>;
+}
+
 export async function updateBookingStatus(id: number, status: "accepted" | "declined" | "completed") {
   const res = await fetch(`${API_URL}/api/bookings/${id}`, {
     method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ status }),
@@ -378,7 +387,7 @@ export async function submitReview(payload: { provider_id: number; customer_name
   return res.json() as Promise<{ review: Review }>;
 }
 
-export async function verifyProvider(id: number, verified_status: "approved" | "rejected") {
+export async function verifyProvider(id: number, verified_status: "approved" | "rejected" | "pending") {
   const res = await fetch(`${API_URL}/api/admin/providers/${id}/verify`, {
     method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ verified_status }),
   });

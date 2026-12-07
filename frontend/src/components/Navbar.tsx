@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ArrowLeft, LogIn, LogOut, User } from "lucide-react";
+import { ArrowLeft, LogIn, LogOut, RefreshCw, User } from "lucide-react";
 import { UserProfile, checkHealth, clearSession, getStoredUser } from "@/lib/api";
 
 export default function Navbar() {
@@ -11,8 +11,13 @@ export default function Navbar() {
   const [apiState, setApiState] = useState<"checking" | "online" | "offline">("checking");
   const [user, setUser] = useState<UserProfile | null>(null);
 
-  useEffect(() => {
+  const pingHealth = () => {
+    setApiState("checking");
     checkHealth().then(() => setApiState("online")).catch(() => setApiState("offline"));
+  };
+
+  useEffect(() => {
+    pingHealth();
     const syncUser = () => setUser(getStoredUser());
     syncUser();
     window.addEventListener("kriplo-auth-change", syncUser);
@@ -58,7 +63,9 @@ export default function Navbar() {
                 <span className="max-w-[110px] truncate">{user.full_name || user.phone}</span>
               </Link>
               <button
-                onClick={() => clearSession()}
+                onClick={() => {
+                  if (window.confirm("Log out of your Kriplo account?")) clearSession();
+                }}
                 title="Logout"
                 className="p-1.5 rounded-full border border-slate-200 text-slate-500 hover:text-red-600 hover:border-red-200 transition"
               >
@@ -82,8 +89,14 @@ export default function Navbar() {
       </div>
 
       {apiState === "offline" && (
-        <div className="bg-red-50 border-t border-red-200 text-red-800 text-xs text-center py-1.5 px-4">
-          Backend offline. Start <code className="font-mono">uvicorn main:app --host 0.0.0.0 --port 8000 --reload</code> inside <code className="font-mono">backend/</code>.
+        <div className="bg-amber-50 border-t border-amber-200 text-amber-900 text-xs py-2 px-4 flex items-center justify-center gap-3">
+          <span>Unable to reach Kriplo right now. Check your internet connection.</span>
+          <button
+            onClick={pingHealth}
+            className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md bg-amber-900 text-white font-semibold hover:bg-amber-800 transition"
+          >
+            <RefreshCw className="w-3 h-3" /> Retry
+          </button>
         </div>
       )}
     </header>
