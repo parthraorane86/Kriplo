@@ -1,0 +1,18 @@
+# Secrets & API key folder (never pushed to GitHub)
+api/
+.env
+.env.local
+backend/.env
+frontend/.env.local
+
+# Python & Local DB
+venv/
+__pycache__/
+*.pyc
+*.db
+backend/uploads/
+
+# Next.js / Node
+node_modules/
+.next/
+out/
