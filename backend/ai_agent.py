@@ -27,6 +27,7 @@ FAIR_PRICE_BANDS = {
     "home_nurse": (450, 750, "visit", "Home Nurse Visit"),
     "home_tutor": (350, 750, "session", "Home Tutor Session"),
     "pest_control": (650, 1400, "job", "Pest Control Treatment"),
+    "vehicle_mechanic": (250, 700, "job", "Bike & Car Mechanic"),
 }
 
 VALID_SERVICE_TYPES = {
@@ -34,7 +35,7 @@ VALID_SERVICE_TYPES = {
     "deep_cleaning", "home_nurse", "home_tutor", "carpenter", "painting",
     "pest_control", "elderly_caretaker", "physiotherapist", "babysitter",
     "home_lab", "home_cook", "packers_movers", "sofa_cleaning", "pet_care",
-    "salon_home", "driver", "car_wash", "tech_locksmith", "none"
+    "salon_home", "driver", "car_wash", "tech_locksmith", "vehicle_mechanic", "none"
 }
 
 SYSTEM_PROMPT = """You are Kriplo, an AI-Powered Local Service Marketplace Assistant for Pune and Mumbai, India.
@@ -42,7 +43,7 @@ Classify the user's request and return ONLY valid JSON (no markdown fences) with
 {
   "is_service_query": true,
   "branch": "repair" | "care_personal" | "off_topic",
-  "service_type": "plumber" | "electrician" | "ac_repair" | "appliance_repair" | "ro_purifier" | "deep_cleaning" | "home_nurse" | "home_tutor" | "carpenter" | "painting" | "pest_control" | "elderly_caretaker" | "physiotherapist" | "babysitter" | "home_lab" | "home_cook" | "packers_movers" | "sofa_cleaning" | "pet_care" | "salon_home" | "driver" | "car_wash" | "tech_locksmith" | "none",
+  "service_type": "plumber" | "electrician" | "ac_repair" | "appliance_repair" | "ro_purifier" | "deep_cleaning" | "home_nurse" | "home_tutor" | "carpenter" | "painting" | "pest_control" | "elderly_caretaker" | "physiotherapist" | "babysitter" | "home_lab" | "home_cook" | "packers_movers" | "sofa_cleaning" | "pet_care" | "salon_home" | "driver" | "car_wash" | "tech_locksmith" | "vehicle_mechanic" | "none",
   "severity": "Minor" | "Moderate" | "Major" | "Emergency" | "Standard",
   "safety_alert": false,
   "required_tier": 1 | 2 | 3,
@@ -55,11 +56,12 @@ Classify the user's request and return ONLY valid JSON (no markdown fences) with
   "price_unit": "job" | "visit" | "session" | "walk" | "day" | "trip" | "wash" | "month"
 }
 STRICT RULES:
-1. OFF-TOPIC REFUSAL: If the user asks anything NOT about hiring a local service or fixing a home issue (coding, math, essays, trivia, jokes, recipes), set is_service_query=false, branch="off_topic", service_type="none", steps=[], fair_price_min=0, fair_price_max=0, youtube_query="". NEVER answer the off-topic question or write code.
+1. OFF-TOPIC REFUSAL: If the user asks anything NOT about hiring a local service or fixing a home/vehicle issue (coding, math, essays, trivia, jokes, recipes), set is_service_query=false, branch="off_topic", service_type="none", steps=[], fair_price_min=0, fair_price_max=0, youtube_query="". NEVER answer the off-topic question or write code.
 2. EMERGENCY: For electrical sparks, burning smells, gas leaks, flooding, or acute medical crises, set severity="Emergency", safety_alert=true, and give immediate safety steps (never DIY).
 3. MINOR DIY: For safe minor repairs (slow ceiling fan, dripping tap, loose door handle), set severity="Minor", pick the exact service_type (fan -> "electrician", tap -> "plumber", door -> "carpenter"), provide safe DIY steps, and set youtube_query.
-4. CARE: home nurse -> "home_nurse" (tier 3); caretaker -> "elderly_caretaker" (tier 3); physio -> "physiotherapist" (tier 3); nanny -> "babysitter" (tier 3); blood test -> "home_lab" (tier 3).
-5. Use realistic INR (₹) ranges for Pune/Mumbai.
+4. VEHICLES: Bike/scooter/car puncture, battery jumpstart, engine/brake/clutch issues, oil change, or roadside breakdown -> "vehicle_mechanic" (tier 2). Car/bike washing -> "car_wash".
+5. CARE: home nurse -> "home_nurse" (tier 3); caretaker -> "elderly_caretaker" (tier 3); physio -> "physiotherapist" (tier 3); nanny -> "babysitter" (tier 3); blood test -> "home_lab" (tier 3).
+6. Use realistic INR (₹) ranges for Pune/Mumbai.
 """
 
 
@@ -125,7 +127,7 @@ def _pre_llm_checks(query: str) -> Dict[str, Any] | None:
             "is_service_query": False, "branch": "greeting", "service_type": "none",
             "severity": "Standard", "safety_alert": False, "required_tier": 0,
             "title": "Hi! I'm Kriplo AI.",
-            "summary": "Tell me what you need—like a fan repair, leaking tap, carpenter, or verified home nurse—and I'll match pros in your city.",
+            "summary": "Tell me what you need—like a fan repair, leaking tap, bike/car mechanic, or verified home nurse—and I'll match pros in your city.",
             "steps": [], "youtube_url": "", "fair_price_min": 0, "fair_price_max": 0,
             "price_unit": "none", "source": "greeting (0 tokens)",
         }
@@ -153,7 +155,7 @@ def _pre_llm_checks(query: str) -> Dict[str, Any] | None:
             "is_service_query": False, "branch": "off_topic", "service_type": "none",
             "severity": "Blocked", "safety_alert": False, "required_tier": 0,
             "title": "Not a Local Service Request",
-            "summary": f"Kriplo only handles local home repairs, care, tutoring, cleaning, and pet services. Blocked locally ({int(conf*100)}% confidence) with 0 LLM tokens spent.",
+            "summary": f"Kriplo only handles local home repairs, vehicle mechanics, care, tutoring, cleaning, and pet services. Blocked locally ({int(conf*100)}% confidence) with 0 LLM tokens spent.",
             "steps": [], "youtube_url": "", "fair_price_min": 0, "fair_price_max": 0,
             "price_unit": "none", "source": f"{method} · 0 tokens",
         }
@@ -163,6 +165,8 @@ def _pre_llm_checks(query: str) -> Dict[str, Any] | None:
 def _heuristic_fallback(query: str, note: str) -> Dict[str, Any]:
     q = query.lower()
     mapping = [
+        ([r"\bcar wash\b", r"\bbike wash\b"], "car_wash", "care_personal", "Standard", 2, 300, 650, "wash"),
+        ([r"\bmechanic\b", r"\bpuncture\b", r"\btyre\b", r"\btire\b", r"\bjumpstart\b", r"\bbike\b", r"\bscooter\b", r"\bactiva\b", r"\bcar battery\b", r"\bbrake\b", r"\bclutch\b", r"\bengine\b", r"\bbreakdown\b", r"\boil change\b"], "vehicle_mechanic", "repair", "Moderate", 2, 250, 700, "job"),
         ([r"\bwashing machine\b", r"\bwasher\b", r"\bfridge\b", r"\brefrigerator\b", r"\bgeyser\b", r"\bmicrowave\b", r"\bchimney\b", r"\bdishwasher\b", r"\btv\b"], "appliance_repair", "repair", "Moderate", 2, 350, 750, "job"),
         ([r"\bfan\b", r"\bswitch\b", r"\bswitchboard\b", r"\blight\b", r"\bbulb\b", r"\bwiring\b", r"\bmcb\b", r"\belectric\w*\b"], "electrician", "repair", "Minor", 2, 180, 480, "job"),
         ([r"\btap\b", r"\bpipe\b", r"\bleak\w*\b", r"\bplumb\w*\b", r"\bsink\b", r"\bdrain\b", r"\bflush\b"], "plumber", "repair", "Minor", 2, 350, 750, "job"),
@@ -184,7 +188,6 @@ def _heuristic_fallback(query: str, note: str) -> Dict[str, Any]:
         ([r"\bpacker\w*\b", r"\bmover\w*\b", r"\bshifting\b"], "packers_movers", "care_personal", "Standard", 2, 2500, 5500, "trip"),
         ([r"\bsalon\b", r"\bhaircut\b", r"\bspa\b", r"\bmakeup\b"], "salon_home", "care_personal", "Standard", 2, 550, 1200, "session"),
         ([r"\bdriver\b", r"\bchauffeur\b"], "driver", "care_personal", "Standard", 2, 300, 700, "trip"),
-        ([r"\bcar wash\b", r"\bbike wash\b"], "car_wash", "care_personal", "Standard", 2, 300, 650, "wash"),
         ([r"\blaptop\b", r"\bmobile\b", r"\bcctv\b", r"\blocksmith\b", r"\bkey\b"], "tech_locksmith", "repair", "Moderate", 2, 400, 950, "job"),
     ]
     for patterns, stype, branch, sev, tier, pmin, pmax, unit in mapping:
@@ -196,7 +199,7 @@ def _heuristic_fallback(query: str, note: str) -> Dict[str, Any]:
                 "title": f"Recommended {stype.replace('_', ' ').title()}s in Your City",
                 "summary": f"Matched verified {stype.replace('_', ' ')} specialists with local fair-price benchmarks. ({note})",
                 "steps": [
-                    "Check power plug / valve / basic reset safely first.",
+                    "Check basic safety first (park safely / turn off power or valve).",
                     "Compare verified local specialists and price badges below.",
                 ],
                 "youtube_url": yt, "fair_price_min": pmin, "fair_price_max": pmax,

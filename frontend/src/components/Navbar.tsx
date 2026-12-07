@@ -3,18 +3,30 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { ArrowLeft } from "lucide-react";
-import { checkHealth } from "@/lib/api";
+import { ArrowLeft, LogIn, LogOut, User } from "lucide-react";
+import { UserProfile, checkHealth, clearSession, getStoredUser } from "@/lib/api";
 
 export default function Navbar() {
   const pathname = usePathname();
   const [apiState, setApiState] = useState<"checking" | "online" | "offline">("checking");
+  const [user, setUser] = useState<UserProfile | null>(null);
 
   useEffect(() => {
     checkHealth().then(() => setApiState("online")).catch(() => setApiState("offline"));
+    const syncUser = () => setUser(getStoredUser());
+    syncUser();
+    window.addEventListener("kriplo-auth-change", syncUser);
+    window.addEventListener("storage", syncUser);
+    return () => {
+      window.removeEventListener("kriplo-auth-change", syncUser);
+      window.removeEventListener("storage", syncUser);
+    };
   }, []);
 
-  const isInternalRoute = pathname.startsWith("/admin") || pathname.startsWith("/provider");
+  const isInternalRoute =
+    pathname.startsWith("/adminparth") ||
+    pathname.startsWith("/providerdetails") ||
+    pathname.startsWith("/profile");
 
   return (
     <header className="sticky top-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200">
@@ -26,13 +38,39 @@ export default function Navbar() {
           </span>
         </Link>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5">
           {isInternalRoute && (
             <Link
               href="/"
               className="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-xs font-semibold text-navy inline-flex items-center gap-1.5 transition"
             >
               <ArrowLeft className="w-3.5 h-3.5" /> Back to Kriplo
+            </Link>
+          )}
+
+          {user ? (
+            <div className="flex items-center gap-1.5">
+              <Link
+                href="/profile"
+                className="px-3 py-1.5 rounded-full bg-tealbrand-soft border border-tealbrand/30 text-xs font-semibold text-tealbrand-ink hover:bg-tealbrand-pill inline-flex items-center gap-1.5 transition"
+              >
+                <User className="w-3.5 h-3.5" />
+                <span className="max-w-[110px] truncate">{user.full_name || user.phone}</span>
+              </Link>
+              <button
+                onClick={() => clearSession()}
+                title="Logout"
+                className="p-1.5 rounded-full border border-slate-200 text-slate-500 hover:text-red-600 hover:border-red-200 transition"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ) : (
+            <Link
+              href="/profile"
+              className="px-3.5 py-1.5 rounded-full bg-navy hover:bg-navy-hover text-white text-xs font-semibold inline-flex items-center gap-1.5 transition"
+            >
+              <LogIn className="w-3.5 h-3.5" /> Login
             </Link>
           )}
 

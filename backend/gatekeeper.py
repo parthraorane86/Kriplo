@@ -39,6 +39,10 @@ SERVICE_EXAMPLES = [
     "need an on demand car driver for airport trip",
     "doorstep foam car wash in parking",
     "laptop screen repair cctv camera or locksmith key maker",
+    "my bike tyre got punctured need mechanic",
+    "car battery dead need jumpstart mechanic",
+    "scooter activa not starting need bike mechanic",
+    "car brake pad noise and engine oil change servicing",
 ]
 
 OFF_TOPIC_EXAMPLES = [
@@ -82,6 +86,8 @@ SERVICE_OVERRIDE_WORDS = [
     "wash", "paint", "waterproof", "purifier", "ro ", "cctv", "locksmith", "key",
     "repair", "technician", "leaking", "not cooling", "not working", "slow", "fan",
     "ac", "fridge", "geyser", "tap", "pipe", "switchboard", "wiring", "sofa", "tank",
+    "mechanic", "puncture", "tyre", "tire", "bike", "scooter", "activa", "car",
+    "battery", "jumpstart", "brake", "clutch", "engine", "breakdown", "oil change",
 ]
 
 

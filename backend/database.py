@@ -1,4 +1,6 @@
+import hashlib
 import json
+import secrets
 import sqlite3
 from pathlib import Path
 
@@ -9,6 +11,12 @@ def get_conn() -> sqlite3.Connection:
     conn = sqlite3.connect(DB_PATH)
     conn.row_factory = sqlite3.Row
     return conn
+
+
+def _hash_seed_password(password: str) -> str:
+    salt = secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt), 120_000)
+    return f"{salt}:{dk.hex()}"
 
 
 def _default_docs_for_tier(tier: int, role: str) -> str:
@@ -24,9 +32,8 @@ def _default_docs_for_tier(tier: int, role: str) -> str:
     return json.dumps(docs)
 
 
-# 23 distinct services x 4-5 providers in BOTH Pune and Mumbai = 192 synthetic providers!
+# 24 distinct services x 4-5 providers in BOTH Pune and Mumbai
 SERVICE_CATALOG_TEMPLATES = [
-    # (service_type, category, label, tier, tier_label, unit, base_min, base_max, specialties)
     ("plumber", "repair", "Plumber", 2, "Tier 2 (ID + Trade)", "job", 350, 750, ["Tap & Valve Leakage", "Concealed Pipe & Motor", "Bathroom Fittings", "Drain & Tank Repair", "Kitchen Sink Plumbing"]),
     ("electrician", "repair", "Electrician", 2, "Tier 2 (ID + ITI Cert)", "job", 180, 480, ["Ceiling Fan & Capacitor", "MCB & Switchboard Faults", "Inverter & Backup Setup", "House Wiring & Lights", "Geyser & Power Socket"]),
     ("ac_repair", "repair", "AC Repair", 2, "Tier 2 (ID + Trade)", "job", 450, 900, ["Foam-Jet AC Servicing", "Split AC Gas Refill", "Inverter PCB Diagnostics", "Window AC Cooling Fix", "AC Installation & Unmount"]),
@@ -50,6 +57,7 @@ SERVICE_CATALOG_TEMPLATES = [
     ("driver", "grooming", "On-Demand Driver", 2, "Tier 2 (ID + Commercial DL)", "trip", 300, 700, ["Hourly City Errand Driver", "Pune–Mumbai Airport Drop", "Automatic/SUV Chauffeur", "Night-Safe Return Driver"]),
     ("car_wash", "grooming", "Car & Bike Wash", 2, "Tier 2 (ID + Equipment)", "wash", 300, 650, ["Foam Car Wash & Vacuum", "Interior Dry-Clean Detail", "Ceramic Wax & Polish", "Doorstep Superbike Wash"]),
     ("tech_locksmith", "repair", "Laptop, CCTV & Locksmith", 2, "Tier 2 (ID + Trade)", "job", 400, 950, ["Laptop Screen & SSD Fix", "Smart Lock & Key Maker", "CCTV 4-Cam Installation", "Inverter & Solar Servicing"]),
+    ("vehicle_mechanic", "repair", "Bike & Car Mechanic", 2, "Tier 2 (ID + Garage Cert)", "job", 250, 700, ["Doorstep Puncture & Tyre", "Bike Servicing & Oil Change", "Battery Jumpstart & Swap", "Car Brake & AC Inspection", "24/7 Breakdown Rescue"]),
 ]
 
 PUNE_AREAS = ["Kothrud", "Baner", "Wakad", "Hinjewadi", "Viman Nagar", "Aundh", "Pimpri-Chinchwad", "Hadapsar"]
@@ -60,9 +68,69 @@ MUMBAI_PREFIXES = ["Mumbai", "Bandra", "Powai", "Andheri", "Konkan", "Metro", "H
 PERSON_NAMES = ["Rajesh Kulkarni", "Meera Deshmukh", "Vikram Pawar", "Sunita Kale", "Amit Joshi", "Sneha Patil", "Rohan Mehta", "Ananya Gokhale", "Prakash Shinde", "Kavita Rao"]
 
 
+def _build_provider_rows(s_idx: int, template: tuple) -> list:
+    stype, cat, label, tier, tlabel, unit, bmin, bmax, specs = template
+    price_multipliers = [0.85, 1.0, 1.18, 1.38, 0.95]
+    ratings = [4.6, 4.8, 4.9, 4.7, 4.8]
+    completions = [94, 97, 99, 95, 96]
+    jobs_list = [138, 265, 410, 192, 318]
+    rows = []
+
+    for city_idx, city in enumerate(["Pune", "Mumbai"]):
+        areas = PUNE_AREAS if city == "Pune" else MUMBAI_AREAS
+        prefixes = PUNE_PREFIXES if city == "Pune" else MUMBAI_PREFIXES
+        city_bump = 1.0 if city == "Pune" else 1.12
+
+        for i, spec in enumerate(specs):
+            mult = price_multipliers[i % len(price_multipliers)] * city_bump
+            pmin = int(round((bmin * mult) / 10.0) * 10)
+            pmax = int(round((bmax * mult) / 10.0) * 10)
+            area = areas[(s_idx + i) % len(areas)]
+            dist = round(1.1 + ((s_idx + i * 2) % 28) * 0.15, 1)
+            exp = 3 + ((s_idx + i) % 8)
+            rating = ratings[(s_idx + i) % len(ratings)]
+            comp = completions[(s_idx + i) % len(completions)]
+            jobs = jobs_list[(s_idx + i) % len(jobs_list)] + (s_idx * 7)
+
+            if stype in {"home_nurse", "home_tutor", "physiotherapist"}:
+                pname = f"{PERSON_NAMES[(s_idx + i + city_idx * 3) % len(PERSON_NAMES)]} ({area})"
+            else:
+                pname = f"{prefixes[(s_idx + i) % len(prefixes)]} {label} {['Pro', 'Care', 'Express', 'Works', 'Hub'][i % 5]}"
+
+            v_status = "pending" if (i == len(specs) - 1 and s_idx % 5 == 0) else "approved"
+            role = f"{label} · {spec}"
+            summary = f"Verified {label.lower()} in {area}, {city} specializing in {spec.lower()} ({jobs} jobs done)."
+            rows.append((
+                pname, stype, cat, role, city, area, rating, comp, jobs, dist, exp,
+                tier, tlabel, pmin, pmax, unit, v_status, 1, summary, _default_docs_for_tier(tier, role)
+            ))
+    return rows
+
+
+def _ensure_column(cur: sqlite3.Cursor, table: str, column: str, ddl: str) -> None:
+    cols = {r[1] for r in cur.execute(f"PRAGMA table_info({table})").fetchall()}
+    if column not in cols:
+        cur.execute(f"ALTER TABLE {table} ADD COLUMN {column} {ddl}")
+
+
 def init_db() -> None:
     conn = get_conn()
     cur = conn.cursor()
+
+    # Mobile number (10-digit phone) is the unique primary login ID for customers
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS users (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            full_name TEXT NOT NULL,
+            phone TEXT NOT NULL UNIQUE,
+            password_hash TEXT NOT NULL,
+            city TEXT NOT NULL DEFAULT 'Pune',
+            area TEXT NOT NULL DEFAULT '',
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+        )
+        """
+    )
 
     cur.execute(
         """
@@ -92,23 +160,48 @@ def init_db() -> None:
         """
     )
 
+    # Mobile number (10-digit phone) is the unique primary login ID for providers
+    cur.execute(
+        """
+        CREATE TABLE IF NOT EXISTS provider_accounts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            provider_id INTEGER NOT NULL UNIQUE,
+            full_name TEXT NOT NULL DEFAULT '',
+            phone TEXT NOT NULL UNIQUE,
+            password_hash TEXT NOT NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (provider_id) REFERENCES providers(id)
+        )
+        """
+    )
+
     cur.execute(
         """
         CREATE TABLE IF NOT EXISTS bookings (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER,
             customer_name TEXT NOT NULL,
             customer_phone TEXT NOT NULL,
             provider_id INTEGER NOT NULL,
             provider_name TEXT NOT NULL,
             service_note TEXT NOT NULL,
             booking_model TEXT NOT NULL,
+            scheduled_date TEXT NOT NULL DEFAULT '',
+            scheduled_slot TEXT NOT NULL DEFAULT '',
             estimated_price TEXT NOT NULL,
             status TEXT NOT NULL DEFAULT 'pending',
             created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (user_id) REFERENCES users(id),
             FOREIGN KEY (provider_id) REFERENCES providers(id)
         )
         """
     )
+
+    # Safe live-DB migrations for existing EC2 kriplo.db
+    _ensure_column(cur, "bookings", "user_id", "INTEGER")
+    _ensure_column(cur, "bookings", "scheduled_date", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(cur, "bookings", "scheduled_slot", "TEXT NOT NULL DEFAULT ''")
+    _ensure_column(cur, "provider_accounts", "full_name", "TEXT NOT NULL DEFAULT ''")
 
     cur.execute(
         """
@@ -141,55 +234,29 @@ def init_db() -> None:
         """
     )
 
-    if cur.execute("SELECT COUNT(*) FROM providers").fetchone()[0] == 0:
-        rows = []
-        price_multipliers = [0.85, 1.0, 1.18, 1.38, 0.95]  # Budget, Fair, Mid-High, Premium, Value
-        ratings = [4.6, 4.8, 4.9, 4.7, 4.8]
-        completions = [94, 97, 99, 95, 96]
-        jobs_list = [138, 265, 410, 192, 318]
+    for s_idx, template in enumerate(SERVICE_CATALOG_TEMPLATES):
+        stype = template[0]
+        if cur.execute("SELECT COUNT(*) FROM providers WHERE service_type=?", (stype,)).fetchone()[0] == 0:
+            rows = _build_provider_rows(s_idx, template)
+            cur.executemany(
+                """
+                INSERT INTO providers (
+                    name, service_type, category, role, city, area, rating, completion_rate,
+                    jobs_completed, distance_km, experience_years, tier, tier_label,
+                    price_min, price_max, price_unit, verified_status, online, ai_summary, documents_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows,
+            )
 
-        for s_idx, (stype, cat, label, tier, tlabel, unit, bmin, bmax, specs) in enumerate(SERVICE_CATALOG_TEMPLATES):
-            for city_idx, city in enumerate(["Pune", "Mumbai"]):
-                areas = PUNE_AREAS if city == "Pune" else MUMBAI_AREAS
-                prefixes = PUNE_PREFIXES if city == "Pune" else MUMBAI_PREFIXES
-                city_bump = 1.0 if city == "Pune" else 1.12  # Mumbai slightly higher realistic rates
-
-                for i, spec in enumerate(specs):
-                    mult = price_multipliers[i % len(price_multipliers)] * city_bump
-                    pmin = int(round((bmin * mult) / 10.0) * 10)
-                    pmax = int(round((bmax * mult) / 10.0) * 10)
-                    area = areas[(s_idx + i) % len(areas)]
-                    dist = round(1.1 + ((s_idx + i * 2) % 28) * 0.15, 1)
-                    exp = 3 + ((s_idx + i) % 8)
-                    rating = ratings[(s_idx + i) % len(ratings)]
-                    comp = completions[(s_idx + i) % len(completions)]
-                    jobs = jobs_list[(s_idx + i) % len(jobs_list)] + (s_idx * 7)
-
-                    # Realistic business vs personal name for Care/Tutor roles
-                    if stype in {"home_nurse", "home_tutor", "physiotherapist"}:
-                        pname = f"{PERSON_NAMES[(s_idx + i + city_idx * 3) % len(PERSON_NAMES)]} ({area})"
-                    else:
-                        pname = f"{prefixes[(s_idx + i) % len(prefixes)]} {label} {['Pro', 'Care', 'Express', 'Works', 'Hub'][i % 5]}"
-
-                    # Mark 1 provider in every 6th service as pending for Admin Verification Queue
-                    v_status = "pending" if (i == len(specs) - 1 and s_idx % 5 == 0) else "approved"
-                    role = f"{label} · {spec}"
-                    summary = f"Verified {label.lower()} in {area}, {city} specializing in {spec.lower()} ({jobs} jobs done)."
-                    rows.append((
-                        pname, stype, cat, role, city, area, rating, comp, jobs, dist, exp,
-                        tier, tlabel, pmin, pmax, unit, v_status, 1, summary, _default_docs_for_tier(tier, role)
-                    ))
-
-        cur.executemany(
-            """
-            INSERT INTO providers (
-                name, service_type, category, role, city, area, rating, completion_rate,
-                jobs_completed, distance_km, experience_years, tier, tier_label,
-                price_min, price_max, price_unit, verified_status, online, ai_summary, documents_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            rows,
-        )
+    # Seed a default demo provider account (phone: 9822001122 / password: kriplo123 -> provider_id 1)
+    if cur.execute("SELECT COUNT(*) FROM provider_accounts").fetchone()[0] == 0:
+        first_prov = cur.execute("SELECT id, name FROM providers ORDER BY id ASC LIMIT 1").fetchone()
+        if first_prov:
+            cur.execute(
+                "INSERT INTO provider_accounts (provider_id, full_name, phone, password_hash) VALUES (?, ?, ?, ?)",
+                (first_prov["id"], first_prov["name"], "9822001122", _hash_seed_password("kriplo123")),
+            )
 
     if cur.execute("SELECT COUNT(*) FROM bookings").fetchone()[0] == 0:
         cur.executemany(

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import {
-  Booking, Provider, fetchBookings, fetchProviders,
+  Booking, MAX_UPLOAD_BYTES, Provider, fetchBookings, fetchProviders,
   registerProvider, toggleProviderOnline, updateBookingStatus, uploadProviderDoc
 } from "@/lib/api";
 
@@ -10,6 +10,7 @@ export default function ProviderDashboardPage() {
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [myProvider, setMyProvider] = useState<Provider | null>(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const [err, setErr] = useState<string | null>(null);
 
   const [name, setName] = useState("");
   const [serviceType, setServiceType] = useState("carpenter");
@@ -22,7 +23,7 @@ export default function ProviderDashboardPage() {
   const [docFile, setDocFile] = useState<File | null>(null);
 
   const load = () => {
-    fetchBookings().then((d) => setBookings(d.bookings)).catch(() => {});
+    fetchBookings({ scope: "all" }).then((d) => setBookings(d.bookings)).catch(() => {});
     fetchProviders({ include_pending: true }).then((d) => { if (d.providers[0]) setMyProvider(d.providers[0]); }).catch(() => {});
   };
 
@@ -34,22 +35,46 @@ export default function ProviderDashboardPage() {
     load();
   }
 
+  function handleFilePick(e: React.ChangeEvent<HTMLInputElement>) {
+    setErr(null);
+    const f = e.target.files?.[0] || null;
+    if (!f) {
+      setDocFile(null);
+      return;
+    }
+    if (f.size > MAX_UPLOAD_BYTES) {
+      setErr(`"${f.name}" is ${(f.size / (1024 * 1024)).toFixed(1)} MB. Max allowed size is 10 MB per document.`);
+      e.target.value = "";
+      setDocFile(null);
+      return;
+    }
+    setDocFile(f);
+  }
+
   async function handleRegister(e: React.FormEvent) {
     e.preventDefault();
+    setErr(null);
     if (!name.trim() || !role.trim()) return;
-    const res = await registerProvider({
-      name, service_type: serviceType, category: "repair", role, city, area, tier,
-      price_min: priceMin, price_max: priceMax, price_unit: "job",
-    });
-    if (docFile && res.provider?.id) await uploadProviderDoc(res.provider.id, docFile, docFile.name);
-    setMsg(`Registered "${name}" in ${city}! Inspect documents in Admin.`);
-    setName(""); setRole(""); setDocFile(null); load();
+    try {
+      const res = await registerProvider({
+        name, service_type: serviceType, category: "repair", role, city, area, tier,
+        price_min: priceMin, price_max: priceMax, price_unit: "job",
+      });
+      if (docFile && res.provider?.id) {
+        await uploadProviderDoc(res.provider.id, docFile, docFile.name);
+      }
+      setMsg(`Registered "${name}" in ${city}! Inspect documents in Admin.`);
+      setName(""); setRole(""); setDocFile(null); load();
+    } catch (error) {
+      setErr(error instanceof Error ? error.message : "Registration failed");
+    }
   }
 
   return (
     <main className="bg-slate-50 min-h-[calc(100vh-64px)] py-8">
       <div className="max-w-5xl mx-auto px-4 sm:px-6 space-y-6">
         {msg && <div className="rounded-xl bg-tealbrand-soft border border-teal-200 px-4 py-3 text-xs font-medium text-tealbrand-ink flex justify-between"><span>{msg}</span><button onClick={() => setMsg(null)}>✕</button></div>}
+        {err && <div className="rounded-xl bg-red-50 border border-red-200 px-4 py-3 text-xs font-medium text-red-700 flex justify-between"><span>{err}</span><button onClick={() => setErr(null)}>✕</button></div>}
         <div className="bg-white rounded-2xl border border-slate-200 p-5 flex justify-between items-center">
           <div>
             <h1 className="font-head text-lg font-bold text-navy">Provider Portal</h1>
@@ -69,7 +94,10 @@ export default function ProviderDashboardPage() {
               <div key={b.id} className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap justify-between items-center gap-2 text-xs">
                 <div>
                   <div className="font-semibold text-navy">{b.provider_name} · {b.customer_name} ({b.customer_phone})</div>
-                  <div className="text-slate-500">{b.service_note} · {b.estimated_price}</div>
+                  <div className="text-slate-500">
+                    {b.service_note} · {b.estimated_price}
+                    {b.scheduled_date && ` · ${b.scheduled_date} (${b.scheduled_slot})`}
+                  </div>
                 </div>
                 <div className="flex gap-1.5">
                   {b.status === "pending" && (<>
@@ -96,6 +124,7 @@ export default function ProviderDashboardPage() {
             <div className="grid grid-cols-2 gap-2">
               <select value={serviceType} onChange={(e) => setServiceType(e.target.value)} className="rounded-xl border border-slate-200 px-2.5 py-2 text-xs">
                 <option value="plumber">Plumber</option><option value="electrician">Electrician</option><option value="ac_repair">AC Repair</option>
+                <option value="vehicle_mechanic">Bike &amp; Car Mechanic</option>
                 <option value="carpenter">Carpenter</option><option value="home_nurse">Home Nurse</option><option value="deep_cleaning">Deep Cleaning</option>
               </select>
               <select value={tier} onChange={(e) => setTier(Number(e.target.value))} className="rounded-xl border border-slate-200 px-2.5 py-2 text-xs">
@@ -106,7 +135,10 @@ export default function ProviderDashboardPage() {
               <input type="number" value={priceMin} onChange={(e) => setPriceMin(Number(e.target.value))} className="rounded-xl border border-slate-200 px-2.5 py-2 text-xs" />
               <input type="number" value={priceMax} onChange={(e) => setPriceMax(Number(e.target.value))} className="rounded-xl border border-slate-200 px-2.5 py-2 text-xs" />
             </div>
-            <input type="file" accept="image/*,.pdf" onChange={(e) => setDocFile(e.target.files?.[0] || null)} className="w-full text-[11px]" />
+            <div className="space-y-1">
+              <label className="text-[10px] font-semibold text-slate-500">Verification Document (JPG, PNG, WEBP, PDF · Max 10 MB)</label>
+              <input type="file" accept=".jpg,.jpeg,.png,.webp,.pdf" onChange={handleFilePick} className="w-full text-[11px]" />
+            </div>
             <button type="submit" className="w-full bg-navy text-white py-2 rounded-xl text-xs font-semibold">Submit for Verification</button>
           </form>
         </div>
